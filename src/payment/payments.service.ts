@@ -11,6 +11,7 @@ import {
   ConguaglioStatus,
   PayBollettaConguaglioResponse,
   PayBollettaResponse,
+  PendingCommission,
   Transaction,
   TransactionStatus,
   TransactionType,
@@ -21,12 +22,13 @@ import { UseBcDTO } from './dto/use-bc.dto';
 import { RequestWithdrawalDto } from './dto/request-withdrawal.dto';
 import { payBollettaDTO } from './dto/pay-bolletta.dto';
 import { PayBollettaConguaglioDto } from './dto/pay-bolletta-conguaglio.dto';
-import cluster from 'cluster';
 
 @Injectable()
 export class PaymentsService {
   private wallets: Map<number, BenergyWallet> = new Map();
   private transactionsMap: Map<number, Transaction[]> = new Map();
+  private pendingCommissions: PendingCommission[] = [];
+
   private transactionIdCounter = 1;
   private conguaglioLinks: Map<number, ConguaglioFamiliare> = new Map();
   private conguaglioIdCounter = 1;
@@ -406,5 +408,107 @@ export class PaymentsService {
       remaining_amount: remainingAmount,
       new_balance: wallet.balance,
     };
+  }
+
+  async checkAndCreditPending(
+    userId: number,
+    fromUserId: number,
+    level: number,
+    amount: number,
+  ): Promise<boolean> {
+    const exiting = this.pendingCommissions.find(
+      (p) =>
+        p.userId === userId && p.fromUserId === userId && p.level === level,
+    );
+
+    if (exiting) {
+      const daysSince = this.checkDayPending(exiting.erogateAt);
+
+      if (daysSince > 190) {
+        console.log(
+          ` Pending SCADUTO (${daysSince} > 190 giorni) - NON accredito`,
+        );
+        this.pendingCommissions = this.pendingCommissions.filter(
+          (p) =>
+            !(
+              p.userId === userId &&
+              p.fromUserId === userId &&
+              p.level === level
+            ),
+        );
+        return false;
+      }
+      console.log(
+        `Pending ancora valido (${190 - daysSince} giorni rimanenti)`,
+      );
+      return true;
+    } else {
+      console.log(
+        `Prima erogazione pending: user ${userId} da ${fromUserId} (level ${level})`,
+      );
+      this.pendingCommissions.push({
+        userId,
+        fromUserId,
+        level,
+        amount,
+        erogateAt: new Date(),
+      });
+      return true;
+    }
+  }
+
+  async removePendingfromArray(
+    userId: number,
+    fromUserId: number,
+    level: number,
+  ): Promise<void> {
+    //Elimina pending
+
+    this.pendingCommissions = this.pendingCommissions.filter(
+      (p) =>
+        !(p.userId === userId && p.fromUserId === userId && p.level === level),
+    );
+    console.log(
+      `Rimosso tracking pending: user ${userId} da ${fromUserId} (level ${level}) - ora available`,
+    );
+  }
+
+  private checkDayPending(date: Date): number {
+    const now = new Date();
+    const diff = now.getTime() - date.getTime();
+    const diffDays = Math.floor(diff / (1000 * 60 * 60 * 24));
+    return diffDays;
+  }
+
+  async resetWallet(
+    userId: number,
+  ): Promise<{ success: boolean; message: string }> {
+    this.wallets.delete(userId);
+    this.transactionsMap.delete(userId);
+    console.log(`Wallet user ${userId} resettato`);
+
+    return {
+      success: true,
+      message: `Wallet user ${userId} resettato con successo`,
+    };
+  }
+
+  async handleAvailable(
+    userId: number,
+    fromUserId: number,
+    level: number,
+  ): Promise<boolean> {
+    const index = this.pendingCommissions.findIndex(
+      (p) =>
+        p.userId === userId && p.fromUserId === fromUserId && p.level === level,
+    );
+    if (index !== -1) {
+      this.pendingCommissions.splice(index, 1);
+      console.log(`Available accreditato, rimosso da pending`);
+      return true;
+    } else {
+      console.log(` Non trovato pending, già accreditato`);
+      return false;
+    }
   }
 }

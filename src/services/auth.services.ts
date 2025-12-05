@@ -9,6 +9,8 @@ export class AuthService {
   private readonly baseUrl = 'https://test.loonar.it:8105';
   private readonly apiToken = '8F39D289C2D21ABA1D95845FF5F26BE1';
   private authToken: string | null = null;
+  private readonly walletApiUrl = 'http://test.loonar.it:7018/wallet';
+  private readonly USE_WALLET_CHECKS = false;
 
   async login(
     username: string,
@@ -126,5 +128,130 @@ export class AuthService {
 
   getToken(): string | null {
     return this.authToken;
+  }
+
+  async checkIfTransactionExists(
+    userId: number,
+    fromUserId: number,
+    level: number,
+    available: boolean,
+  ): Promise<boolean> {
+    if (!this.USE_WALLET_CHECKS) {
+      return false;
+    }
+
+    try {
+      const response = await axios.get(
+        `${this.walletApiUrl}/transaction/find`,
+        {
+          params: { userId, fromUserId, level, available },
+        },
+      );
+
+      return !!response.data;
+    } catch (error) {
+      if (error.response?.status === 404) {
+        return false;
+      }
+      console.error('Errore check transaction:', error.message);
+      return false;
+    }
+  }
+
+  async getPendingTransaction(
+    userId: number,
+    fromUserId: number,
+    level: number,
+  ): Promise<any | null> {
+    try {
+      if (!this.USE_WALLET_CHECKS) {
+        return false;
+      }
+
+      const response = await axios.get(
+        `${this.walletApiUrl}/transaction/find`,
+        {
+          params: {
+            userId,
+            fromUserId,
+            level,
+            available: false, // Cerca pending
+          },
+        },
+      );
+
+      return response.data || null;
+    } catch (error) {
+      if (error.response?.status === 404) {
+        return null; // Non trovato
+      }
+      console.error('Errore get pending:', error.message);
+      return null;
+    }
+  }
+
+  async saveTransaction(
+    userId: number,
+    fromUserId: number,
+    level: number,
+    quantity: number,
+    available: boolean,
+  ): Promise<boolean> {
+    console.log('\n POST /wallet/transaction');
+    console.log('URL:', `${this.walletApiUrl}/transaction`);
+    console.log('Body:', {
+      userId,
+      fromUserId,
+      level,
+      quantity,
+      available,
+    });
+    try {
+      await axios.post(`${this.walletApiUrl}/transaction`, {
+        userId,
+        fromUserId,
+        level,
+        quantity,
+        available,
+      });
+
+      console.log(
+        ` Transazione salvata: €${quantity} ${available ? 'AVAILABLE' : 'PENDING'}`,
+      );
+      return true;
+    } catch (error) {
+      console.error(
+        '   Errore save transaction:',
+        error.response?.data || error.message,
+      );
+      return false;
+    }
+  }
+
+  async updateTransactionToAvailable(transactionId: number): Promise<boolean> {
+    if (!this.USE_WALLET_CHECKS) {
+      return false;
+    }
+
+    try {
+      await axios.put(`${this.walletApiUrl}/transaction/${transactionId}`, {
+        available: true,
+      });
+
+      console.log(` Transazione ${transactionId} → AVAILABLE`);
+      return true;
+    } catch (error) {
+      console.error(
+        '   Errore update transaction:',
+        error.response?.data || error.message,
+      );
+      return false;
+    }
+  }
+  getDaysSince(date: Date): number {
+    const now = new Date();
+    const diffMs = now.getTime() - date.getTime();
+    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+    return diffDays;
   }
 }

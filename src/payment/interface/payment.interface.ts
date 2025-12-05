@@ -102,3 +102,13 @@ export interface ProcessBollettaResponse {
   paid_by_user_id: number;
   is_conguaglio_familiare: boolean;
 }
+
+//Pending
+
+export interface PendingCommission {
+  userId: number;
+  fromUserId: number;
+  level: number;
+  amount: number;
+  erogateAt: Date;
+}

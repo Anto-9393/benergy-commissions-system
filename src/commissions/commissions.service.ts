@@ -192,7 +192,7 @@ export class CommissionsService {
       console.log(`isLevelUnlocked: ${isLevelUnlocked}`);
       console.log(`hasValidContract: ${hasContract}`);
 
-      let commissisionEarned = 0;
+      let commissionEarned = 0;
       maxDepth = Math.max(maxDepth, depth);
       let status = '';
       if (depth === 0) {
@@ -216,7 +216,7 @@ export class CommissionsService {
 
         return {
           ...node,
-          commissisionEarned: 0,
+          commissionEarned: 0,
           commissionCurrencySymbol: '€',
           commissionCurrencyPrecision: 2,
           status: 'BLOCKED_CONTRACT_TYPE',
@@ -225,7 +225,7 @@ export class CommissionsService {
 
       if (!hasContract) {
         status = 'NO_CONTRACT';
-        commissisionEarned = 0;
+        commissionEarned = 0;
         usersWithoutContract.push({
           cod_u: node.cod_u,
           email: node.email,
@@ -238,7 +238,7 @@ export class CommissionsService {
         const nodeInfo = nodesContractInfo.get(node.cod_u);
 
         if (!nodeInfo) {
-          commissisionEarned = 0;
+          commissionEarned = 0;
           status = 'NO_CONTRACT';
           console.log(`[ERROR] ${node.email} ha contratto ma mancano info`);
         } else {
@@ -247,12 +247,12 @@ export class CommissionsService {
             nodeInfo.domesticContracts * baseBonusLevel * 1;
           const businessBonusNode =
             nodeInfo.businessContracts * baseBonusLevel * 2;
-          commissisionEarned = domesticBonusNode + businessBonusNode;
+          commissionEarned = domesticBonusNode + businessBonusNode;
           if (!isLevelUnlocked) {
-            totalPending += commissisionEarned;
+            totalPending += commissionEarned;
             status = 'PENDING';
             console.log(
-              `[PENDING] ${node.email} (${nodeInfo.domesticContracts}D + ${nodeInfo.businessContracts}B) → €${commissisionEarned.toFixed(2)} Livello non sbloccato (max ${maxLevel})`,
+              `[PENDING] ${node.email} (${nodeInfo.domesticContracts}D + ${nodeInfo.businessContracts}B) → €${commissionEarned.toFixed(2)} Livello non sbloccato (max ${maxLevel})`,
             );
           } else {
             status = 'AVAILABLE';
@@ -267,9 +267,9 @@ export class CommissionsService {
             }
 
             commissionMap[depth].users++;
-            commissionMap[depth].earned += commissisionEarned;
+            commissionMap[depth].earned += commissionEarned;
             console.log(
-              `   Level ${depth}: ${node.email} (${nodeInfo.domesticContracts}D + ${nodeInfo.businessContracts}B) → €${commissisionEarned.toFixed(2)} `,
+              `   Level ${depth}: ${node.email} (${nodeInfo.domesticContracts}D + ${nodeInfo.businessContracts}B) → €${commissionEarned.toFixed(2)} `,
             );
           }
         }
@@ -281,7 +281,7 @@ export class CommissionsService {
 
       return {
         ...node,
-        commissisionEarned,
+        commissionEarned,
         commissionCurrencySymbol: '€',
         commissionCurrencyPrecision: 2,
         status,

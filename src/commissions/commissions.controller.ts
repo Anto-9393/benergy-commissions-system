@@ -56,8 +56,11 @@ export class CommissionsController {
     const rootUser = tree.nodes[0].cod_u;
     const contractsRoot = await this.authService.getActiveContracts(rootUser);
 
+    console.log('🔄 Calcolo Activation Bonus');
+
     const usersWithContracts: number[] = [];
     const nodesContractInfo: Map<number, ActiveContractResponse> = new Map();
+
     for (const node of tree.nodes) {
       try {
         const nodeContracts = await this.authService.getActiveContracts(
@@ -84,32 +87,141 @@ export class CommissionsController {
         nodesContractInfo,
       );
 
-    //Accreditiamo
     const grandTotal = activationBonus.grandTotal ?? 0;
-    const totalAvailable = grandTotal - activationBonus.totalPending;
-    console.log(`Accredito wallet user ${rootUser}:`);
-    console.log(`Available: €${totalAvailable}`);
-    console.log(`Pending: €${activationBonus.totalPending}`);
+    const totalPending = activationBonus.totalPending ?? 0;
+    const totalAvailable = grandTotal;
 
-    if (totalAvailable > 0) {
-      await this.paymentService.creditWallet(
-        rootUser,
-        totalAvailable,
-        TransactionType.COMMISSION_EARNED,
-        false,
-      );
-      console.log(`Accreditati €${totalAvailable} AVAILABLE`);
-    }
+    console.log(`\n💰 Accredito wallet user ${rootUser}:`);
+    console.log(`   Available diretti: €${totalAvailable}`);
+    console.log(`   Pending: €${totalPending}`);
 
-    if (activationBonus.totalPending > 0) {
-      await this.paymentService.creditWallet(
-        rootUser,
-        activationBonus.totalPending,
-        TransactionType.COMMISSION_EARNED,
-        true,
-      );
-      console.log(`Accreditati €${activationBonus.totalPending} PENDING`);
-    }
+    let totalPendingAccredited = 0;
+    let totalPendingToAvailable = 0;
+    let totalAvailableAccredited = 0;
+
+    // ═══════════════════════════════════════════════════
+    // LOOP TUTTI I NODI
+    // ═══════════════════════════════════════════════════
+
+    for (const node of activationBonus.nodes) {
+      // ════════════════════════════════════════
+      // AVAILABLE DIRETTI (livello 0)
+      // ════════════════════════════════════════
+
+      if (node.depth === 0 && node.commissionEarned > 0) {
+        const exists = await this.authService.checkIfTransactionExists(
+          rootUser,
+          node.cod_u,
+          0,
+          true,
+        );
+
+        if (!exists) {
+          const saved = await this.authService.saveTransaction(
+            rootUser,
+            node.cod_u,
+            0,
+            node.commissionEarned,
+            true,
+          );
+
+          if (saved) {
+            totalAvailableAccredited += node.commissionEarned;
+          }
+        }
+      }
+
+      // ════════════════════════════════════════
+      // PENDING NETWORK
+      // ════════════════════════════════════════
+
+      if (node.status === 'PENDING' && node.commissionEarned > 0) {
+        const pending = await this.authService.getPendingTransaction(
+          rootUser,
+          node.cod_u,
+          node.depth,
+        );
+
+        if (pending) {
+          const daysSince = this.authService.getDaysSince(
+            new Date(pending.createdAt),
+          );
+
+          if (daysSince <= 190) {
+            totalPendingAccredited += node.commissionEarned;
+            console.log(
+              `   ✅ Pending valido: €${node.commissionEarned} (${daysSince} giorni)`,
+            );
+          } else {
+            console.log(`   ⏭️ Pending scaduto: (${daysSince} giorni)`);
+          }
+        } else {
+          const saved = await this.authService.saveTransaction(
+            rootUser,
+            node.cod_u,
+            node.depth,
+            node.commissionEarned,
+            false,
+          );
+
+          if (saved) {
+            totalPendingAccredited += node.commissionEarned;
+          }
+        }
+      }
+
+      // ════════════════════════════════════════
+      // AVAILABLE NETWORK (ex-pending)
+      // ════════════════════════════════════════
+
+      if (
+        node.status === 'AVAILABLE' &&
+        node.depth > 0 &&
+        node.commissionEarned > 0
+      ) {
+        const pending = await this.authService.getPendingTransaction(
+          rootUser,
+          node.cod_u,
+          node.depth,
+        );
+
+        if (pending) {
+          const updated = await this.authService.updateTransactionToAvailable(
+            pending.id,
+          );
+
+          if (updated) {
+            totalPendingToAvailable += node.commissionEarned;
+          }
+        } else {
+          const exists = await this.authService.checkIfTransactionExists(
+            rootUser,
+            node.cod_u,
+            node.depth,
+            true,
+          );
+
+          if (!exists) {
+            const saved = await this.authService.saveTransaction(
+              rootUser,
+              node.cod_u,
+              node.depth,
+              node.commissionEarned,
+              true,
+            );
+
+            if (saved) {
+              totalPendingToAvailable += node.commissionEarned;
+            }
+          }
+        }
+      }
+    } // ← CHIUDE IL LOOP (tutti e 3 i blocchi DENTRO!)
+
+    console.log(`\n📊 Riepilogo:`);
+    console.log(`   Available diretti: €${totalAvailableAccredited}`);
+    console.log(`   Pending accreditati: €${totalPendingAccredited}`);
+    console.log(`   Pending → Available: €${totalPendingToAvailable}`);
 
     return {
       success: true,
@@ -117,9 +229,12 @@ export class CommissionsController {
       activation: activationBonus,
       usersWithContracts,
       wallet_update: {
-        available_crdited: totalAvailable,
-        pending_created: activationBonus.totalPending,
-        total_credited: activationBonus.grandTotal,
+        available_credited: totalAvailableAccredited + totalPendingToAvailable,
+        pending_credited: totalPendingAccredited,
+        total_credited:
+          totalAvailableAccredited +
+          totalPendingAccredited +
+          totalPendingToAvailable,
       },
     };
   }
