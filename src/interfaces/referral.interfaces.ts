@@ -1,3 +1,5 @@
+import { ContractCommission } from './contract.interfaces';
+
 export interface TreeData<T> {
   nodes: T[];
   leaves: number;
@@ -25,7 +27,7 @@ export interface Referral {
   isContractActive?: boolean;
   isInvoicePaid?: boolean;
   monthsActive?: number;
-  continuityCommission?: number;
+  continuityCommission: number;
 }
 
 export interface ReferralCommissions {
@@ -51,9 +53,17 @@ export interface ContinuityBonusData {
   estimatedDirectContinuity?: number;
 }
 
+export interface InvoiceHistoryResponse {
+  userId: number;
+  contractId: number;
+  lastInvoicePaid: boolean;
+  consecutivePaidInvoices: number;
+}
+
 export type ReferralTreeData = TreeData<Referral> & {
   commissions: ReferralCommissions[];
   totalPending: number;
   estimatedDirectBonus?: number;
   grandTotal?: number;
+  contractToSave: ContractCommission[];
 };

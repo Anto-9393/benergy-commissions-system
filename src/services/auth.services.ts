@@ -1,15 +1,18 @@
+import { Transaction } from './../payment/interface/payment.interface';
 // src/services/auth.service.ts
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import axios from 'axios';
 import { LoginResponse } from '../interfaces/auth.interfaces';
 import { ActiveContractResponse } from 'src/interfaces/contract.interfaces';
+import { from } from 'rxjs';
+import { InvoiceHistoryResponse } from 'src/interfaces/referral.interfaces';
 
 @Injectable()
 export class AuthService {
   private readonly baseUrl = 'https://test.loonar.it:8105';
   private readonly apiToken = '8F39D289C2D21ABA1D95845FF5F26BE1';
   private authToken: string | null = null;
-  private readonly walletApiUrl = 'http://test.loonar.it:7018/wallet';
+  private readonly walletApiUrl = 'https://test.loonar.it:8105/wallet';
   private readonly USE_WALLET_CHECKS = false;
 
   async login(
@@ -58,6 +61,32 @@ export class AuthService {
         'Login fallito',
         error.response?.status || HttpStatus.INTERNAL_SERVER_ERROR,
       );
+    }
+  }
+
+  async getUserTransaction(userId: number): Promise<
+    Array<{
+      id: number;
+      userId: number;
+      fromUserId: number;
+      level: number;
+      quantity: number;
+      data: string;
+      available: number;
+      contractId: number;
+      paid: boolean;
+    }>
+  > {
+    try {
+      console.log(` GET /wallet/transactions/${userId}`);
+      const response = await axios.get(
+        `${this.walletApiUrl}/transactions/${userId}`,
+      );
+      console.log(`Transazioni user ${userId}: ${response.data.length}`);
+      return response.data;
+    } catch (error) {
+      console.error(` Get transactions error:`, error.message);
+      return [];
     }
   }
 
@@ -112,9 +141,17 @@ export class AuthService {
         },
       );
 
+      // if (userId === 10096) {
+      //   console.log(' MOCK: prova37 ha 3 contratti per sbloccare Builder');
+      //   return {
+      //     ...response.data,
+      //     totalContracts: 3, // ← 2 + 1 mock
+      //     domesticContracts: 3,
+      //   };
+      // }
+
       console.log('Contratti attivi recuperati!');
       console.log('Total Contracts:', response.data.totalContracts);
-      console.log('Offer Type:', response.data.offerType);
 
       return response.data;
     } catch (error) {
@@ -134,26 +171,25 @@ export class AuthService {
     userId: number,
     fromUserId: number,
     level: number,
-    available: boolean,
+    contradId: number,
   ): Promise<boolean> {
-    if (!this.USE_WALLET_CHECKS) {
-      return false;
-    }
-
     try {
-      const response = await axios.get(
-        `${this.walletApiUrl}/transaction/find`,
-        {
-          params: { userId, fromUserId, level, available },
-        },
+      const transactions = await this.getUserTransaction(userId);
+
+      const exists = transactions.some(
+        (t) =>
+          t.fromUserId === fromUserId &&
+          t.level === level &&
+          t.contractId === contradId,
       );
 
-      return !!response.data;
+      console.log(
+        `   ${exists ? ' Esiste' : ' Non esiste'}: fromUser ${fromUserId}, level ${level}, contractId ${contradId}`,
+      );
+
+      return exists;
     } catch (error) {
-      if (error.response?.status === 404) {
-        return false;
-      }
-      console.error('Errore check transaction:', error.message);
+      console.error('Errore checkIfTransactionExists:', error.message);
       return false;
     }
   }
@@ -162,29 +198,21 @@ export class AuthService {
     userId: number,
     fromUserId: number,
     level: number,
+    contractId: number,
   ): Promise<any | null> {
     try {
-      if (!this.USE_WALLET_CHECKS) {
-        return false;
-      }
+      const transaction = await this.getUserTransaction(userId);
 
-      const response = await axios.get(
-        `${this.walletApiUrl}/transaction/find`,
-        {
-          params: {
-            userId,
-            fromUserId,
-            level,
-            available: false, // Cerca pending
-          },
-        },
+      const pending = transaction.find(
+        (t) =>
+          t.fromUserId === fromUserId &&
+          t.level === level &&
+          t.contractId === contractId &&
+          t.available === 0,
       );
 
-      return response.data || null;
+      return pending || null;
     } catch (error) {
-      if (error.response?.status === 404) {
-        return null; // Non trovato
-      }
       console.error('Errore get pending:', error.message);
       return null;
     }
@@ -196,6 +224,7 @@ export class AuthService {
     level: number,
     quantity: number,
     available: boolean,
+    contractId: number,
   ): Promise<boolean> {
     console.log('\n POST /wallet/transaction');
     console.log('URL:', `${this.walletApiUrl}/transaction`);
@@ -205,6 +234,7 @@ export class AuthService {
       level,
       quantity,
       available,
+      contractId,
     });
     try {
       await axios.post(`${this.walletApiUrl}/transaction`, {
@@ -213,6 +243,7 @@ export class AuthService {
         level,
         quantity,
         available,
+        contractId,
       });
 
       console.log(
@@ -229,17 +260,17 @@ export class AuthService {
   }
 
   async updateTransactionToAvailable(transactionId: number): Promise<boolean> {
-    if (!this.USE_WALLET_CHECKS) {
-      return false;
-    }
-
+    console.log('dentro Update');
     try {
-      await axios.put(`${this.walletApiUrl}/transaction/${transactionId}`, {
-        available: true,
-      });
+      const response = await axios.patch(
+        `${this.walletApiUrl}/transaction/${transactionId}/availability`,
+        {
+          available: 1,
+        },
+      );
 
       console.log(` Transazione ${transactionId} → AVAILABLE`);
-      return true;
+      return response.status === 200;
     } catch (error) {
       console.error(
         '   Errore update transaction:',
@@ -248,10 +279,80 @@ export class AuthService {
       return false;
     }
   }
-  getDaysSince(date: Date): number {
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-    return diffDays;
+  getDaysSince(dateString: string): number {
+    try {
+      const date = new Date(dateString.replace(' ', 'T'));
+      const now = new Date();
+      const diffMs = now.getTime() - date.getTime();
+      return Math.floor(diffMs / (1000 * 60 * 60 * 24));
+    } catch (error) {
+      console.error('Errore getDaysSince:', error.message);
+      return 999;
+    }
+  }
+
+  //meto che simula il ritorno della bolletta pagata
+  async getInvoiceHistory(
+    userId: number,
+    contractId: number,
+  ): Promise<InvoiceHistoryResponse> {
+    // 🎭 MOCK - Rimuovere quando backend implementa
+    console.log(
+      `🎭 MOCK getInvoiceHistory: user=${userId}, contract=${contractId}`,
+    );
+
+    const mockData: Record<string, InvoiceHistoryResponse> = {
+      // Root user
+      '10202-420': {
+        userId: 10202,
+        contractId: 420,
+        lastInvoicePaid: false,
+        consecutivePaidInvoices: 3,
+      },
+      '10202-421': {
+        userId: 10202,
+        contractId: 421,
+        lastInvoicePaid: true,
+        consecutivePaidInvoices: 5,
+      },
+      '10202-422': {
+        userId: 10202,
+        contractId: 422,
+        lastInvoicePaid: true,
+        consecutivePaidInvoices: 15,
+      },
+      '10202-423': {
+        userId: 10202,
+        contractId: 423,
+        lastInvoicePaid: true,
+        consecutivePaidInvoices: 27,
+      },
+
+      // Network user 10203
+      '10203-500': {
+        userId: 10203,
+        contractId: 500,
+        lastInvoicePaid: false,
+        consecutivePaidInvoices: 8,
+      },
+      '10203-501': {
+        userId: 10203,
+        contractId: 501,
+        lastInvoicePaid: true,
+        consecutivePaidInvoices: 14,
+      },
+    };
+
+    const key = `${userId}-${contractId}`;
+
+    // Cerca nei dati mock, oppure usa default
+    const result = mockData[key] || {
+      userId,
+      contractId,
+      lastInvoicePaid: true,
+      consecutivePaidInvoices: 6,
+    };
+
+    return result;
   }
 }
